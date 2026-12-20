@@ -1,16 +1,16 @@
-A:/quest_work/Systolic_Array/controller_fsm.sv {1 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/controller_fsm.sv
+A:/quest_work/Systolic_Array/pe.sv {1 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/pe.sv
+QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
+-- Compiling module pe
+
+Top level modules:
+	pe
+
+} {} {}} A:/quest_work/Systolic_Array/controller_fsm.sv {1 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/controller_fsm.sv
 QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
 -- Compiling module controller_fsm
 
 Top level modules:
 	controller_fsm
-
-} {} {}} A:/quest_work/Systolic_Array/tb_systolic_top.sv {1 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/tb_systolic_top.sv
-QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
--- Compiling module tb_systolic_top
-
-Top level modules:
-	tb_systolic_top
 
 } {} {}} A:/quest_work/Systolic_Array/pe_tb.sv {1 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/pe_tb.sv
 QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
@@ -27,15 +27,6 @@ QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
 Top level modules:
 	skew_buffer
 
-} {} {}} A:/quest_work/Systolic_Array/systolic_array.sv {2 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/systolic_array.sv
-QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
--- Compiling module systolic_array
-** Warning: A:/quest_work/Systolic_Array/systolic_array.sv(12): (vlog-13314) Defaulting port 'a_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
-** Warning: A:/quest_work/Systolic_Array/systolic_array.sv(13): (vlog-13314) Defaulting port 'b_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
-
-Top level modules:
-	systolic_array
-
 } {} {}} A:/quest_work/Systolic_Array/systolic_top.sv {2 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/systolic_top.sv
 QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
 -- Compiling module systolic_top
@@ -44,5 +35,14 @@ QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
 
 Top level modules:
 	systolic_top
+
+} {} {}} A:/quest_work/Systolic_Array/systolic_array.sv {2 {vlog -work work -vopt -sv -stats=none A:/quest_work/Systolic_Array/systolic_array.sv
+QuestaSim-64 vlog 10.7c Compiler 2018.08 Aug 18 2018
+-- Compiling module systolic_array
+** Warning: A:/quest_work/Systolic_Array/systolic_array.sv(12): (vlog-13314) Defaulting port 'a_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+** Warning: A:/quest_work/Systolic_Array/systolic_array.sv(13): (vlog-13314) Defaulting port 'b_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+
+Top level modules:
+	systolic_array
 
 } {} {}}
