@@ -73,14 +73,14 @@ module tb_systolic_top;
         input string title,
         input logic signed [ACC_W-1:0] mat [N][N]
     );
-			$display("\n%s (%0dx%0d):", title, N, N);
-			for (int r = 0; r < N; r++) begin
-				$write("  [ ");
-				for (int c = 0; c < N; c++) begin
-					$write("%9d ", mat[r][c]);
-				end
-				$display("]");
+		$display("\n%s (%0dx%0d):", title, N, N);
+		for (int r = 0; r < N; r++) begin
+			$write("  [ ");
+			for (int c = 0; c < N; c++) begin
+				$write("%9d ", mat[r][c]);
 			end
+			$display("]");
+		end
     endtask
  
     // ------------------------------------------------------------------------- 
@@ -225,11 +225,11 @@ module tb_systolic_top;
 			start     = 1'b0; 
 			out_ready = 1'b0; 
 			for (int i = 0; i < N; i++) begin 
-					a_in[i] = '0; 
-					b_in[i] = '0; 
+				a_in[i] = '0; 
+				b_in[i] = '0; 
 			end 
 			repeat (3) @(posedge clk); 
-			rst_n = 1'b1; 
+			rst_n = 1'b1;
 			@(posedge clk); 
 
 			// --- TEST 1: Identity Matrix (A * I = A) --- 

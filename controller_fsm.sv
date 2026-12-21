@@ -14,15 +14,23 @@ module controller_fsm #(
     output logic done 
 ); 
  
-    localparam int COMPUTE_CYCLES = 3 * N - 2; 
+    localparam int COMPUTE_CYCLES = 3 * N - 1; // to match registering lane 0 in skew buffer
     localparam int CNT_W = $clog2(COMPUTE_CYCLES); 
-    localparam int ROW_W = $clog2(N); 
+    localparam int ROW_W = $clog2(N);
+    
+    // Checking value of N is more than 2
+    initial begin
+        if(N < 2) begin
+            $fatal(1, "[PARAM ERROR] controller_fsm.sv: N (%0d) must be greater >= 2", N);
+        end
+    end
  
-    typedef enum logic [1:0] { 
-			IDLE = 2'b00, 
-			COMPUTE = 2'b01, 
-			DRAIN = 2'b10, 
-			DONE = 2'b11 
+    typedef enum logic [2:0] { 
+        IDLE = 3'b000,
+        CLEAR = 3'b001, 
+        COMPUTE = 3'b010, 
+        DRAIN = 3'b011, 
+        DONE = 3'b100
     } state_t; 
  
     state_t state, next_state; 
@@ -39,27 +47,27 @@ module controller_fsm #(
         end else begin 
             state <= next_state; 
  
-            // Compute cycle counter 
-            if (state == COMPUTE) begin 
-                if (cycle_cnt == COMPUTE_CYCLES - 1) 
-                    cycle_cnt <= '0; 
-                else 
-                    cycle_cnt <= cycle_cnt + 1'b1; 
-            end else begin 
+        // Compute cycle counter 
+        if (state == COMPUTE) begin 
+            if (cycle_cnt == COMPUTE_CYCLES - 1) 
                 cycle_cnt <= '0; 
+            else 
+                cycle_cnt <= cycle_cnt + 1'b1; 
+        end else begin 
+            cycle_cnt <= '0; 
+        end 
+
+        // Drain row counter (respects downstream out_ready backpressure) 
+        if (state == DRAIN) begin 
+            if (out_ready) begin 
+                if (row_cnt == N - 1) 
+                    row_cnt <= '0; 
+                else 
+                    row_cnt <= row_cnt + 1'b1; 
             end 
- 
-            // Drain row counter (respects downstream out_ready backpressure) 
-            if (state == DRAIN) begin 
-                if (out_ready) begin 
-                    if (row_cnt == N - 1) 
-                        row_cnt <= '0; 
-                    else 
-                        row_cnt <= row_cnt + 1'b1; 
-                end 
-            end else begin 
-                row_cnt <= '0; 
-            end 
+        end else begin 
+            row_cnt <= '0; 
+        end 
         end 
     end 
  
@@ -78,10 +86,14 @@ module controller_fsm #(
         case (state) 
             IDLE: begin 
                 if (start) begin 
-                    clear_acc  = 1'b1; // Clears PEs & skew buffers on IDLE -> COMPUTE edge 
-                    next_state = COMPUTE; 
+                    next_state = CLEAR; 
                 end 
-            end 
+            end
+            
+            CLEAR: begin
+                clear_acc = 1'b1; // Registered Moore clear for PEs & skew buffers
+                next_state = COMPUTE; 
+            end
  
             COMPUTE: begin 
                 pe_en    = 1'b1; 
@@ -101,7 +113,7 @@ module controller_fsm #(
             end 
  
             DONE: begin 
-                done       = 1'b1; 
+                done = 1'b1; 
                 next_state = IDLE; 
             end 
  
