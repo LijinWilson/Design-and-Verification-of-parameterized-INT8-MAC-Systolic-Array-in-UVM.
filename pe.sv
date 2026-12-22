@@ -30,7 +30,7 @@ module pe #(
         end else if (en) begin 
             a_out <= a_in; 
             b_out <= b_in; 
-            c_out <= c_out + ACC_W'(product); // accumulator width safety with casting
+            c_out <= c_out + ACC_W'(product); // ensures correct sign-extension behavior
         end 
     end 
  
