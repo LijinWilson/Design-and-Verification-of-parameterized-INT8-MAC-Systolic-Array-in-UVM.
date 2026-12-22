@@ -10,7 +10,7 @@ module pe #(
     input  logic signed [DATA_W-1:0] b_in, 
     output logic signed [DATA_W-1:0] a_out, 
     output logic signed [DATA_W-1:0] b_out, 
-    output logic signed [ACC_W-1:0]  c_out 
+    output logic signed [ACC_W-1:0] c_out 
 ); 
  
     // 1. Combinational signed multiplication (8-bit x 8-bit = 16-bit) 
@@ -30,7 +30,7 @@ module pe #(
         end else if (en) begin 
             a_out <= a_in; 
             b_out <= b_in; 
-            c_out <= c_out + product; // Automatic sign-extension since both are signed 
+            c_out <= c_out + ACC_W'(product); // accumulator width safety with casting
         end 
     end 
  
