@@ -34,7 +34,7 @@ for (i = 0; i < N; i++) begin : gen_lane
 		end 
 	end 
 
-	assign data_out[i] = shift_reg[i-1]; 
+	assign data_out[i] = shift_reg[i]; 
 end 
 endgenerate 
 
