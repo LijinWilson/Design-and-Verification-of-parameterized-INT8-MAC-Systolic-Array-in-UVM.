@@ -15,6 +15,16 @@ module systolic_top #(
 	output logic done, 
 	output logic signed [ACC_W-1:0] c_row_out [N] 
 ); 
+
+	// Guard for the values of N and ACC_W;
+	initial begin
+		if(N<2) begin
+			$fatal(1,"[PARAM ERROR] Systolic_top.sv: (%0d) must be >= to 2", N);
+		end
+		if(ACC_W < (2 * DATA_W + $clog2(N))) begin
+			$fatal(1,"[PARAM ERROR] Systolic_top.sv: (%0d) must be >= to %0d", ACC_W, (2 * DATA_W + $clog2(N)));
+		end
+	end
  
   // Internal control signals from FSM 
 	logic pe_en; 
@@ -48,56 +58,56 @@ module systolic_top #(
     // 2. Input Zero-Gating (automatically flushes with 0s after first N cycles) 
     always_comb begin 
         for (int i = 0; i < N; i++) begin 
-					a_gated[i] = in_ready ? a_in[i] : '0; 
-					b_gated[i] = in_ready ? b_in[i] : '0; 
+			a_gated[i] = in_ready ? a_in[i] : '0; 
+			b_gated[i] = in_ready ? b_in[i] : '0; 
         end 
     end 
  
     // 3. Input Skew Buffers (one for Matrix A, one for Matrix B) 
     skew_buffer #( 
-			.N     (N), 
-			.DATA_W(DATA_W) 
+		.N     (N), 
+		.DATA_W(DATA_W) 
     ) u_skew_a ( 
-			.clk     (clk), 
-			.rst_n   (rst_n), 
-			.en      (pe_en), 
-			.clear   (clear_acc), 
-			.data_in (a_gated), 
-			.data_out(a_skewed) 
+		.clk     (clk), 
+		.rst_n   (rst_n), 
+		.en      (pe_en), 
+		.clear   (clear_acc), 
+		.data_in (a_gated), 
+		.data_out(a_skewed) 
     ); 
  
     skew_buffer #( 
-			.N     (N), 
-			.DATA_W(DATA_W) 
+		.N(N), 
+		.DATA_W(DATA_W) 
     ) u_skew_b ( 
-			.clk     (clk), 
-			.rst_n   (rst_n), 
-			.en      (pe_en), 
-			.clear   (clear_acc), 
-			.data_in (b_gated), 
-			.data_out(b_skewed) 
+		.clk     (clk), 
+		.rst_n   (rst_n), 
+		.en      (pe_en), 
+		.clear   (clear_acc), 
+		.data_in (b_gated), 
+		.data_out(b_skewed) 
     ); 
  
     // 4. N x N Systolic Array Mesh 
     systolic_array #( 
-			.N     (N), 
-			.DATA_W(DATA_W), 
-			.ACC_W (ACC_W) 
+		.N     (N), 
+		.DATA_W(DATA_W), 
+		.ACC_W (ACC_W) 
     ) u_array ( 
-			.clk (clk), 
-			.rst_n (rst_n), 
-			.en (pe_en), 
-			.clear_acc(clear_acc), 
-			.a_in (a_skewed), 
-			.b_in (b_skewed), 
-			.c_out (c_matrix) 
+		.clk (clk), 
+		.rst_n (rst_n), 
+		.en (pe_en), 
+		.clear_acc(clear_acc), 
+		.a_in (a_skewed), 
+		.b_in (b_skewed), 
+		.c_out (c_matrix) 
     ); 
  
     // 5. Output Drain Mux (streams out one row of Matrix C per cycle) 
     always_comb begin 
-			for (int c = 0; c < N; c++) begin 
-				c_row_out[c] = c_matrix[drain_row_idx][c]; 
-			end 
+		for (int c = 0; c < N; c++) begin 
+			c_row_out[c] = c_matrix[drain_row_idx][c]; 
+		end 
     end 
  
 endmodule 
