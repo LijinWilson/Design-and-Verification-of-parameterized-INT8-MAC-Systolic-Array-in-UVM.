@@ -460,3 +460,597 @@ Documented honestly as current v1 design boundaries:
 
 **Lijin Wilson** — M.Tech in VLSI Design  
 GitHub: [@LijinWilson](https://github.com/LijinWilson)
+
+---
+
+## Appendix A: Additional Verification Evidence — Complete Verbose Sample Run (`N = 4`, `VERBOSE = 1`, `NUM_RAND_TESTS = 5`)
+
+This appendix records the exact transcript output and verified measurements from the full verbose `4 × 4` sample simulation run so readers can inspect every input matrix, golden expected output, DUT actual output, protocol check, and randomized sample directly.
+
+### A.1 Run Summary (From Transcript)
+
+| Field | Observed Value |
+|---|---|
+| **Matrix Size** | `4 × 4` |
+| **Reset Checks (`[RST_PASS]`)** | `3 / 3` passed (`rst_n` released after `3` cycles each) |
+| **Directed Matrix Tests** | `5 / 5` passed (`0` errors) |
+| **Protocol Corner Tests** | `5 / 5` passed (`0` errors) |
+| **Reset Recovery Tests** | `2 / 2` passed (`0` errors) |
+| **Randomized Matrices** | `5 / 5` passed (`[RAND SUMMARY] 5 randomized matrices finished (0 error(s))`) |
+| **Total Matrix Transactions** | `17 / 17` passed (`0` errors) |
+| **Finish Statement** | `$finish : tb_systolic_top.sv(512)` |
+| **Finish Time** | `3870 ns` (`Iteration: 1`, `Instance: /tb_systolic_top`) |
+| **Random Seed** | Not printed in this transcript excerpt |
+
+### A.2 Per-Test Matrix Range & Status Breakdown
+
+| # | Test Name | Matrix Input Source | Observed `C` Min | Observed `C` Max | Result |
+|---:|---|---|---:|---:|---|
+| R1 | `[RST_PASS] Reset` | Power-on reset (`3` cycles) | — | — | PASS |
+| 1 | `Directed 1: Identity Matrix` | `A = 1..16`, `B = I₄` | `1` | `16` | PASS |
+| 2 | `Directed 2: Asymmetric Signed Matrix` | `A ∈ [-14, 10]`, `B ∈ [-14, 13]` | `-236` | `296` | PASS |
+| 3 | `Directed 3: Extreme Signed Corner` | Alternating `-128` / `127` | `-65024` | `65536` | PASS |
+| 4 | `Directed 4: Sparse Matrix` | `3/16` non-zeros in `A`, `B`, `C` | `-16256` | `0` | PASS |
+| 5 | `Directed 5: Permutation / One-Hot Shift` | Scaled shifted row-selector `A` | `-28` | `15` | PASS |
+| 6 | `Protocol: Medium Stall (5 cycles on row 0)` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| 7 | `Protocol: Long Stall (12 cycles) + Last-Row Stall (8 cycles)` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| 8 | `Protocol: Multi-Cycle Start Held (4 cycles)` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| 9 | `Protocol: Hostile Start While Busy` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| 10 | `Protocol: Start Asserted on DONE Cycle` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| R2 | `[RST_PASS] Reset` | Mid-compute reset (`3` cycles) | — | — | PASS |
+| 11 | `Protocol: Mid-Compute Reset Recovery` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| R3 | `[RST_PASS] Reset` | Mid-drain reset (`3` cycles) | — | — | PASS |
+| 12 | `Protocol: Mid-Drain Reset Recovery` | Reuses Directed 2 (`A`, `B`) | `-236` | `296` | PASS |
+| 13 | `Random_0` | Weighted random (`A`, `B`) | `-8447` | `31074` | PASS |
+| 14 | `Random_1` | Weighted random (`A`, `B`) | `-17362` | `10816` | PASS |
+| 15 | `Random_2` | Weighted random (`A`, `B`) | `-16129` | `23488` | PASS |
+| 16 | `Random_3` | Weighted random (`A`, `B`) | `-32384` | `12532` | PASS |
+| 17 | `Random_4` | Weighted random (`A`, `B`) | `-21120` | `33353` | PASS |
+
+### A.3 Observed Corner-Value Density in `Random_0` – `Random_4`
+
+Counting how many entries in each `4 × 4` input matrix belong to the corner set `{-128, -1, 0, 1, 127}`:
+
+| Random Test | Matrix `A` Corner Hits | Matrix `B` Corner Hits | Combined Corner Hits |
+|---|---:|---:|---:|
+| `Random_0` | `10 / 16` | `8 / 16` | `18 / 32` |
+| `Random_1` | `7 / 16` | `7 / 16` | `14 / 32` |
+| `Random_2` | `11 / 16` | `11 / 16` | `22 / 32` |
+| `Random_3` | `9 / 16` | `8 / 16` | `17 / 32` |
+| `Random_4` | `11 / 16` | `7 / 16` | `18 / 32` |
+| **Total** | **`48 / 80` (`60.0%`)** | **`41 / 80` (`51.25%`)** | **`89 / 160` (`55.6%`)** |
+
+### A.4 Key Verified Observations From This Transcript
+
+* **Directed 2 math sanity check:** Every entry in Column 1 of `C` equals `30` because Column 1 of `B` is `[-3, -1, 1, 3]` (sum `= 0`), while each successive row of `A` shifts upward by `+5` in every position—so `5 × 0 = 0` change down the column, confirming proper row-by-column dot products.
+* **Directed 3 overflow-margin proof:** `4 × (-128) × (-128) = 65,536`, exceeding the signed 17-bit maximum (`65,535`), while `4 × (-128) × 127 = -65,024` and `4 × 127 × 127 = 64,516` all match the golden C model.
+* **Directed 4 sparsity:** Both `A` and `B` contain `13 / 16` zeros (`81.25%`) and `3 / 16` non-zeros (`-128` in `A`, `127` in `B`), producing exactly `3 / 16` non-zero outputs of `-16,256` at `C[0][0]`, `C[1][1]`, and `C[3][3]`.
+* **Directed 5 row routing:** Each row of `A` selects a single row of `B` and scales it by `1`, `2`, `3`, or `4` (shifted circularly: row 0 picks `B` row 1 × `1`, row 1 picks `B` row 2 × `2`, row 2 picks `B` row 3 × `3`, row 3 picks `B` row 0 × `4`), verifying lane-to-row indexing.
+* **Random output range exceeds 16-bit signed width:** In `Random_4`, `C[0][3] = 33,353` (`127×106 + 66×57 + 127×127 + 0×87`), exceeding signed 16-bit max (`32,767`). In `Random_3`, `C[1][2] = -32,384` (`1×1 + 127×1 + 127×(-128) + 127×(-128)`), approaching signed 16-bit min (`-32,768`).
+* **Protocol/reset test inputs & labels:** All 5 protocol tests and both reset-recovery tests reuse the `Directed 2` asymmetric matrix (`A`, `B`, `C`), and all 3 `[RST_PASS]` lines display the default label `Reset` from `apply_reset()`.
+
+### A.5 Complete Verbatim Transcript Output (`VERBOSE = 1`, `NUM_RAND_TESTS = 5`)
+
+```text
+ [RST_PASS] Reset | rst_n released after 3 cycles
+# -------------------------------------------------
+# TEST: Directed 1: Identity Matrix (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [     1     2     3     4 ]
+#   [     5     6     7     8 ]
+#   [     9    10    11    12 ]
+#   [    13    14    15    16 ]
+# 
+# Matrix B (4x4):
+#   [     1     0     0     0 ]
+#   [     0     1     0     0 ]
+#   [     0     0     1     0 ]
+#   [     0     0     0     1 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [         1         2         3         4 ]
+#   [         5         6         7         8 ]
+#   [         9        10        11        12 ]
+#   [        13        14        15        16 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [         1         2         3         4 ]
+#   [         5         6         7         8 ]
+#   [         9        10        11        12 ]
+#   [        13        14        15        16 ]
+# 
+# [PASS] Directed 1: Identity Matrix | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Directed 2: Asymmetric Signed Matrix (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Directed 2: Asymmetric Signed Matrix | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Directed 3: Extreme Signed Corner (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [  -128  -128  -128  -128 ]
+#   [   127   127   127   127 ]
+#   [  -128  -128  -128  -128 ]
+#   [   127   127   127   127 ]
+# 
+# Matrix B (4x4):
+#   [  -128   127  -128   127 ]
+#   [  -128   127  -128   127 ]
+#   [  -128   127  -128   127 ]
+#   [  -128   127  -128   127 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+# 
+# [PASS] Directed 3: Extreme Signed Corner | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Directed 4: Sparse Matrix (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [  -128     0     0     0 ]
+#   [     0     0  -128     0 ]
+#   [     0     0     0     0 ]
+#   [     0  -128     0     0 ]
+# 
+# Matrix B (4x4):
+#   [   127     0     0     0 ]
+#   [     0     0     0   127 ]
+#   [     0   127     0     0 ]
+#   [     0     0     0     0 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [    -16256         0         0         0 ]
+#   [         0    -16256         0         0 ]
+#   [         0         0         0         0 ]
+#   [         0         0         0    -16256 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [    -16256         0         0         0 ]
+#   [         0    -16256         0         0 ]
+#   [         0         0         0         0 ]
+#   [         0         0         0    -16256 ]
+# 
+# [PASS] Directed 4: Sparse Matrix | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Directed 5: Permutation / One-Hot Shift (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [     0     1     0     0 ]
+#   [     0     0     2     0 ]
+#   [     0     0     0     3 ]
+#   [     4     0     0     0 ]
+# 
+# Matrix B (4x4):
+#   [    -7    -6    -5    -4 ]
+#   [    -4    -3    -2    -1 ]
+#   [    -1     0     1     2 ]
+#   [     2     3     4     5 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [        -4        -3        -2        -1 ]
+#   [        -2         0         2         4 ]
+#   [         6         9        12        15 ]
+#   [       -28       -24       -20       -16 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [        -4        -3        -2        -1 ]
+#   [        -2         0         2         4 ]
+#   [         6         9        12        15 ]
+#   [       -28       -24       -20       -16 ]
+# 
+# [PASS] Directed 5: Permutation / One-Hot Shift | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Protocol: Medium Stall (5 cycles on row 0) (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Medium Stall (5 cycles on row 0) | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Protocol: Long Stall (12 cycles) + Last-Row Stall (8 cycles) (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Long Stall (12 cycles) + Last-Row Stall (8 cycles) | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Protocol: Multi-Cycle Start Held (4 cycles) (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Multi-Cycle Start Held (4 cycles) | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Protocol: Hostile Start While Busy (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Hostile Start While Busy | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Protocol: Start Asserted on DONE Cycle (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Start Asserted on DONE Cycle | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# [RST_PASS] Reset | rst_n released after 3 cycles
+# -------------------------------------------------
+# TEST: Protocol: Mid-Compute Reset Recovery (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Mid-Compute Reset Recovery | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# [RST_PASS] Reset | rst_n released after 3 cycles
+# -------------------------------------------------
+# TEST: Protocol: Mid-Drain Reset Recovery (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   -14   -11    -8    -5 ]
+#   [    -9    -6    -3     0 ]
+#   [    -4    -1     2     5 ]
+#   [     1     4     7    10 ]
+# 
+# Matrix B (4x4):
+#   [   -10    -3     4    11 ]
+#   [    -8    -1     6    13 ]
+#   [    -6     1     8   -14 ]
+#   [    -4     3    10   -12 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [       296        30      -236      -125 ]
+#   [       156        30       -96      -135 ]
+#   [        16        30        44      -145 ]
+#   [      -124        30       184      -155 ]
+# 
+# [PASS] Protocol: Mid-Drain Reset Recovery | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Random_0 (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [    -1   127    18   117 ]
+#   [    80     0     0    -1 ]
+#   [    -1     1    -1     1 ]
+#   [    72     0    38    24 ]
+# 
+# Matrix B (4x4):
+#   [  -104   127   -72    27 ]
+#   [   127    -1    26  -128 ]
+#   [    -1   113    66   118 ]
+#   [   127   127   113   127 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [     31074     16639     17783       700 ]
+#   [     -8447     10033     -5873      2033 ]
+#   [       359      -114       145      -146 ]
+#   [     -4478     16486        36      9476 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [     31074     16639     17783       700 ]
+#   [     -8447     10033     -5873      2033 ]
+#   [       359      -114       145      -146 ]
+#   [     -4478     16486        36      9476 ]
+# 
+# [PASS] Random_0 | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Random_1 (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [    -1     0    74   -56 ]
+#   [   127   127   -96     1 ]
+#   [    -1   -16    29  -128 ]
+#   [    10    45   125   -92 ]
+# 
+# Matrix B (4x4):
+#   [  -128   -41     1  -119 ]
+#   [   -12    -1  -128   -33 ]
+#   [  -128   -83     0  -117 ]
+#   [  -111    71    27    -1 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [     -3128    -10077     -1513     -8483 ]
+#   [     -5603      2705    -16102     -8073 ]
+#   [     10816    -11438     -1409     -2618 ]
+#   [     -7608    -17362     -8234    -17208 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [     -3128    -10077     -1513     -8483 ]
+#   [     -5603      2705    -16102     -8073 ]
+#   [     10816    -11438     -1409     -2618 ]
+#   [     -7608    -17362     -8234    -17208 ]
+# 
+# [PASS] Random_1 | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Random_2 (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   127     1     0     0 ]
+#   [   -72   116     0  -115 ]
+#   [    -1    -1  -124  -113 ]
+#   [    -1    -1  -128  -128 ]
+# 
+# Matrix B (4x4):
+#   [    -1    -1    45  -128 ]
+#   [  -128    -1    -1   127 ]
+#   [     0     0   -53     1 ]
+#   [   -19    34     0     4 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [      -255      -128      5714    -16129 ]
+#   [    -12591     -3954     -3356     23488 ]
+#   [      2276     -3840      6528      -575 ]
+#   [      2561     -4350      6740      -639 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [      -255      -128      5714    -16129 ]
+#   [    -12591     -3954     -3356     23488 ]
+#   [      2276     -3840      6528      -575 ]
+#   [      2561     -4350      6740      -639 ]
+# 
+# [PASS] Random_2 | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Random_3 (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [    -1    81    27   127 ]
+#   [     1   127   127   127 ]
+#   [  -102   116   119   127 ]
+#   [   -68  -128    18     1 ]
+# 
+# Matrix B (4x4):
+#   [    86   -87     1    82 ]
+#   [   127     0     1   121 ]
+#   [    31    47  -128   -69 ]
+#   [   -60  -128  -128    -1 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [      3418    -14900    -19632      7729 ]
+#   [     12532    -10374    -32384      6559 ]
+#   [      2029     -1789    -31474     -2666 ]
+#   [    -21606      6634     -2628    -22307 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [      3418    -14900    -19632      7729 ]
+#   [     12532    -10374    -32384      6559 ]
+#   [      2029     -1789    -31474     -2666 ]
+#   [    -21606      6634     -2628    -22307 ]
+# 
+# [PASS] Random_3 | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# -------------------------------------------------
+# TEST: Random_4 (Matrix Size = 4x4)
+# 
+# Matrix A (4x4):
+#   [   127    66   127     0 ]
+#   [     0     1    -1    -1 ]
+#   [     0   105  -128   127 ]
+#   [    69    -7    -1   -15 ]
+# 
+# Matrix B (4x4):
+#   [    60     1   -42   106 ]
+#   [   127   -59     0    57 ]
+#   [   -89  -113    38   127 ]
+#   [    -1     1  -128    87 ]
+# 
+# Matrix C (Actual DUT) (4x4):
+#   [      4699    -18118      -508     33353 ]
+#   [       217        53        90      -157 ]
+#   [     24600      8396    -21120       778 ]
+#   [      3355       580     -1016      5483 ]
+# 
+# Matrix C (Expected)   (4x4):
+#   [      4699    -18118      -508     33353 ]
+#   [       217        53        90      -157 ]
+#   [     24600      8396    -21120       778 ]
+#   [      3355       580     -1016      5483 ]
+# 
+# [PASS] Random_4 | All 4x4 outputs matched Golden Model!
+# -------------------------------------------------
+# 
+# [RAND SUMMARY] 5 randomized matrices finished (0 error(s))
+# =================================================
+# ALL 4x4 SYSTOLIC ARRAY TESTS PASSED! (0 errors)
+# =================================================
+# ** Note: $finish    : tb_systolic_top.sv(512)
+#    Time: 3870 ns  Iteration: 1  Instance: /tb_systolic_top
+# 1
+# Break in Module tb_systolic_top at tb_systolic_top.sv line 512
+```
