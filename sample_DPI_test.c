@@ -8,19 +8,25 @@ systolic_top.sv tb_systolic_top.sv sample_DPI_test.c
 - vsim -gui -voptargs="+acc" work.tb_systolic_top
 - run -all
 */
-
 #include "svdpi.h"
-#include <stdio.h>
 
-// Matrix Multiplication
-// MatrixMul(Matrix A, Matrix B, Output Matrix C, Matrix Size N)
-DPI_DLLESPEC void MatrixMul(int *A, int *B, int *C, int N) {
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Golden reference matrix multiplication: C = A * B (row-major N x N)
+DPI_DLLESPEC void MatrixMul(const int *A, const int *B, int *C, int N) {
   for (int i = 0; i < N; i++) {
     for (int j = 0; j < N; j++) {
-      C[i * N + j] = 0;
+      int sum = 0;
       for (int k = 0; k < N; k++) {
-        C[i * N + j] += A[i * N + k] * B[k * N + j];
+        sum += A[i * N + k] * B[k * N + j];
       }
+      C[i * N + j] = sum;
     }
   }
 }
+
+#ifdef __cplusplus
+}
+#endif
