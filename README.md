@@ -1,165 +1,462 @@
-# INT8 MAC Systolic Array with DPI-C Golden Reference Verification
+# Parameterized N×N Signed MAC Systolic Array (SystemVerilog + DPI-C)
 
-A parameterized **INT8 Matrix Multiplication Systolic Array** designed in SystemVerilog RTL and verified using a self-checking SystemVerilog testbench integrated with a **C-based Golden Reference Model via DPI-C**.
+A hardware **matrix multiplication accelerator** written in SystemVerilog and verified with a closed-loop SystemVerilog testbench paired with a portable **C golden reference model (DPI-C)** in **Siemens QuestaSim 10.7c**.
 
----
-
-## 📌 Project Overview
-
-This project implements a hardware accelerator core that computes matrix multiplication:
-
-$$C = A \times B$$
-
-- **Input Precision:** Signed 8-bit integers (`INT8`, range `[-128, +127]`)
-- **Accumulator / Output Precision:** Signed 32-bit integers (`INT32`) to prevent intermediate overflow
-- **Parameterizable Size:** Supports arbitrary square matrix dimensions (`N × N`), verified for `N = 4` and scalable to `N = 8`
-- **Verification Methodology:** Hybrid SystemVerilog + C verification using **DPI-C (`import "DPI-C"`)** where the C model computes the golden expected matrix independently of the RTL testbench
+> **Project Stage:** **Phase 1 Complete** — Clean RTL, portable DPI-C C golden model, closed-loop self-checking testbench, protocol corner tests, reset recovery, and 500-transaction weighted-random verification passing at `N = 4`, `DATA_W = 8`, `ACC_W = 32` (`0` errors). SystemVerilog Assertions (SVA), functional coverage, and UVM are planned for **Phase 2**.
 
 ---
 
-## 🏗️ Project Structure
+## Table of Contents
+
+1. [What Is This Project? (Plain-English Guide)](#1-what-is-this-project-plain-english-guide)
+2. [Why Matrix Multiplication & Systolic Arrays Matter](#2-why-matrix-multiplication--systolic-arrays-matter)
+3. [Key Features](#3-key-features)
+4. [Architecture Overview](#4-architecture-overview)
+5. [How the Numbers Flow (Wavefront & Timing Math)](#5-how-the-numbers-flow-wavefront--timing-math)
+6. [File Structure](#6-file-structure)
+7. [Parameters & Top-Level Ports](#7-parameters--top-level-ports)
+8. [Module-by-Module Breakdown](#8-module-by-module-breakdown)
+9. [How Verification Works (SV + DPI-C Golden Model)](#9-how-verification-works-sv--dpi-c-golden-model)
+10. [What Tests Are Included (and Why)](#10-what-tests-are-included-and-why)
+11. [Build & Run It Yourself (Step-by-Step)](#11-build--run-it-yourself-step-by-step)
+12. [Verified Simulation Results](#12-verified-simulation-results)
+13. [Common Errors & Troubleshooting](#13-common-errors--troubleshooting)
+14. [Known v1 Limitations](#14-known-v1-limitations)
+15. [Phase 2 Roadmap (Next Steps)](#15-phase-2-roadmap-next-steps)
+16. [Author](#16-author)
+
+---
+
+## 1. What Is This Project? (Plain-English Guide)
+
+Think of **matrix multiplication** as multiplying two grids of numbers (**Matrix A** and **Matrix B**) to produce a third grid (**Matrix C**). Every modern AI system—from voice assistants to image recognition—spends most of its time doing millions of these multiplications.
+
+A normal processor reads numbers from memory one at a time, multiplies them, writes the result back, and repeats. A **systolic array** works more like a **bucket brigade or factory assembly line**:
+
+* Instead of one worker running back and forth to storage, you arrange tiny identical calculator tiles (**Processing Elements**, or **PEs**) into an `N × N` grid.
+* Numbers from **Matrix A** enter from the left edge and pass **right**, one tile per heartbeat (clock cycle).
+* Numbers from **Matrix B** enter from the top edge and pass **down**, one tile per heartbeat.
+* Every time two numbers meet inside a tile, that tile **multiplies them and adds the product to its running total** (a **MAC** — Multiply-Accumulate operation).
+* Once the final heartbeat finishes, every tile holds one finished cell of **Matrix C**, which streams out one row at a time.
+
+> **Why is it called "systolic"?** The word comes from *systole* (a heartbeat). Just like your heart pumps blood rhythmically through vessels, the chip's clock pumps data rhythmically through neighboring tiles.
+
+And what is **verification**? Before spending millions of dollars manufacturing a chip, engineers simulate the hardware design (**DUT** — Design Under Test) and test it with hundreds of tricky inputs. Here, a plain **C program** acts as the trusted calculator (the **golden reference model**), and a **SystemVerilog testbench** compares every single hardware answer against the C answer automatically.
+
+---
+
+## 2. Why Matrix Multiplication & Systolic Arrays Matter
+
+* **Data Reuse:** Each input value entering the grid is reused across an entire row or column of tiles, cutting down expensive memory fetches.
+* **Regular, Scalable Layout:** Connecting only immediate neighbors keeps wires short and makes it easy to scale the grid from `2 × 2` to `4 × 4`, `8 × 8`, and beyond by changing a single parameter (`N`).
+* **AI Hardware Foundation:** Google TPUs and modern NPUs use signed **INT8** inputs accumulated into **INT32** outputs to keep power low without overflowing intermediate sums—the exact data precision used here (`DATA_W = 8`, `ACC_W = 32`).
+
+*(Note: This project implements the pure matrix-multiplication core `C = A × B`. Full neural network layers typically add quantization/scaling and non-linear activation blocks such as ReLU or Softmax after accumulation.)*
+
+---
+
+## 3. Key Features
+
+* **Parameterized RTL:** Configurable matrix size `N` (`N >= 2`), signed operand width `DATA_W` (default `8`), and accumulator width `ACC_W` (default `32`).
+* **Time-0 Parameter Safety Guards:** Fails fast with `$fatal` if `N < 2` or if `ACC_W < 2 * DATA_W + $clog2(N)` (prevents illegal `[-1:0]` bit vectors and silent accumulator overflow).
+* **Registered Moore `CLEAR` State:** Dedicated `CLEAR` state in `controller_fsm` drives `clear_acc` purely from flip-flop state rather than combinationally from the external `start` pin, avoiding high-fanout input-to-register glitch paths.
+* **Fully Registered Input Skew Buffers:** Every lane `i` uses `i + 1` register stages (no combinational bypass on Lane 0), breaking the primary-input → multiplier → accumulator timing path.
+* **Explicit Signed Width Casting:** Uses `ACC_W'(product)` inside each PE so signed products sign-extend cleanly without implicit-width lint warnings.
+* **Input Zero-Gating:** After the `N`-cycle accept window (`in_ready == 1`), external inputs are gated to `0` automatically so leftover data on the pins cannot corrupt ongoing accumulations.
+* **Downstream Backpressure Support:** Output drain pauses cleanly whenever `out_ready == 0`, holding `valid_out` and `c_row_out` steady until the receiver is ready.
+* **Portable DPI-C Golden Reference Model:** Decoupled C function `MatrixMul` guarded with `extern "C"`, `const int *` inputs, and `DPI_DLLESPEC` for compatibility across Windows QuestaSim and C++ simulation flows.
+* **Defensive Closed-Loop Testbench:** Releases reset on `negedge clk` (avoiding posedge race conditions), waits on `in_ready` with watchdogs, injects deliberate garbage inputs post-window, tests hostile `start` and long stall scenarios, verifies mid-compute and mid-drain reset recovery, prints full 2D matrices on failure, and exits with `$fatal(1, ...)` on any mismatch.
+
+---
+
+## 4. Architecture Overview
+
+```text
+                       b_in[0..N-1] (Rows of B, fed cycle k = 0..N-1)
+                                     |
+                                     v
+                         +-----------------------+
+                         |  Input Zero-Gating    | <--- in_ready
+                         +-----------------------+
+                                     |
+                                     v
+                         +-----------------------+
+                         |  Skew Buffer B        |  (Lane c delay = c + 1 cycles)
+                         +-----------------------+
+                                     | b_skewed[0..N-1]
+                                     v
+a_in[0..N-1] ---> [Zero-Gate] ---> [Skew Buffer A] ---> +--------+--------+--------+
+(Cols of A)           ^          (Lane r delay = r+1)   | PE(0,0)| PE(0,1)|  ...   |
+                      |                                 +--------+--------+--------+
+                      |                                 | PE(1,0)| PE(1,1)|  ...   |
+               +-------------+                          +--------+--------+--------+
+  start -----> | controller_ | -- pe_en / clear_acc --> |  ...   |  ...   |PE(N-1, |
+  out_ready -> |     fsm     |                          |        |        |  N-1)  |
+  rst_n -----> |  (5-state)  | -- drain_row_idx ------> +--------+--------+--------+
+               +-------------+                                       | c_matrix[N][N]
+                  |   |   |                                          v
+            in_ready busy done  valid_out <---          +--------------------------+
+                                                        |   Output Drain Row Mux   |
+                                                        +--------------------------+
+                                                                     |
+                                                                     v
+                                                           c_row_out[0..N-1]
+```
+
+### Control FSM State Diagram (`controller_fsm.sv`)
+
+```text
+          start == 1                         cycle_cnt == 3N - 2
++------+ -----------> +-------+ -----------> +---------+ -----------> +-------+
+| IDLE |              | CLEAR |   1 cycle    | COMPUTE |              | DRAIN |
++------+ <----------- +-------+              +---------+              +-------+
+   ^       1 cycle    (clear_acc = 1)        (pe_en = 1;                  |
+   |                                          in_ready = 1 for            | out_ready &&
+   |                  +-------+               first N cycles)             | row_cnt == N - 1
+   +----------------- | DONE  | <-----------------------------------------+
+                      +-------+
+                      (done = 1)
+
+* Async active-low rst_n == 0 forces IDLE, cycle_cnt = 0, and row_cnt = 0 from any state.
+* busy is high in CLEAR, COMPUTE, DRAIN, and DONE (busy = (state != IDLE)).
+* Start pulses arriving while busy are ignored until the FSM returns to IDLE.
+```
+
+---
+
+## 5. How the Numbers Flow (Wavefront & Timing Math)
+
+### Why Skew Buffers Are Needed
+
+Inside `PE(r, c)`, we want element **`A[r][k]`** (moving right) and element **`B[k][c]`** (moving down) to meet on the **exact same clock edge** for every `k = 0 .. N-1`.
+
+During the `N` input cycles (`in_ready = 1`), the producer feeds:
+* `a_in[r] = A[r][k]` (Column `k` of `A`, entering Row `r` from the left)
+* `b_in[c] = B[k][c]` (Row `k` of `B`, entering Column `c` from the top)
+
+Without skewing, `PE(0, 1)` would receive `A[0][0]` one cycle late while receiving `B[0][1]` right away—wrong match! Registering lane `i` by **`i + 1`** cycles turns both streams into a diagonal wavefront:
+
+| Lane `i` | Shift-Register Stages (`shift_reg [i+1]`) | Delay Before Array Edge |
+|---|---|---|
+| Lane 0 | 1 stage | 1 clock cycle (no combinational bypass) |
+| Lane 1 | 2 stages | 2 clock cycles |
+| Lane 2 | 3 stages | 3 clock cycles |
+| Lane `i` | `i + 1` stages | `i + 1` clock cycles |
+
+Tracing arrival at any tile `PE(r, c)` for inner index `k`:
+* `A[r][k]` enters skew lane `r` at cycle `k`, waits `r + 1` cycles, hops `c` tiles right → arrives at cycle **`k + r + c + 1`**.
+* `B[k][c]` enters skew lane `c` at cycle `k`, waits `c + 1` cycles, hops `r` tiles down → arrives at cycle **`k + c + r + 1`**.
+
+Both arrive on the exact same cycle!
+
+### Total Latency Math
+
+* Last tile to finish is `PE(N-1, N-1)` on index `k = N - 1`:
+  `cycle_cnt = (N - 1) + (N - 1) + (N - 1) + 1 = 3N - 2`
+* Because `cycle_cnt` counts `0` through `3N - 2`, **`COMPUTE_CYCLES = 3N - 1`**:
+  * `N = 2` → `5` compute cycles
+  * `N = 3` → `8` compute cycles
+  * `N = 4` → `11` compute cycles
+  * `N = 8` → `23` compute cycles
+* **Un-stalled end-to-end transaction latency:**
+  `1 (IDLE start) + 1 (CLEAR) + (3N - 1) (COMPUTE) + N (DRAIN) + 1 (DONE)` = **`4N + 2` cycles** (`18` cycles at `N = 4`).
+
+### Accumulator Bit-Width Safety Math
+
+For signed two's complement operands of width `DATA_W`:
+* Value range is `[-2^(DATA_W-1), +2^(DATA_W-1) - 1]` (for `DATA_W = 8`: `-128` to `+127`).
+* Largest single product is `(-128) × (-128) = +16,384`.
+* Worst-case sum across `N` terms is `N × 2^(2·DATA_W - 2)`.
+* Required minimum signed accumulator width: **`ACC_W >= 2 * DATA_W + $clog2(N)`**.
+  * At `N = 4`, `DATA_W = 8`: max sum is `4 × 16,384 = 65,536`, which exceeds signed 17-bit max (`65,535`), so at least **18 bits** are required (`16 + 2 = 18`). Default `ACC_W = 32` provides wide headroom.
+
+---
+
+## 6. File Structure
 
 ```text
 Systolic_Array/
-├── controller_fsm.sv       # Control FSM managing IDLE, COMPUTE, DRAIN, and DONE states
-├── pe.sv                   # Processing Element (INT8 signed MAC unit)
-├── skew_buffer.sv          # Input skewing logic for diagonal systolic data alignment
-├── systolic_array.sv       # 2D N x N grid of interconnected PEs
-├── systolic_top.sv         # Top-level wrapper integrating FSM, skew buffer, and array
-├── tb_systolic_top.sv      # Self-checking SystemVerilog testbench with DPI-C import
-├── sample_DPI_test.c       # C Golden Reference Model (MatrixMul via DPI-C)
-└── README.md               # Project documentation
+├── controller_fsm.sv    # 5-state Moore control FSM (IDLE, CLEAR, COMPUTE, DRAIN, DONE)
+├── pe.sv                # Single signed Multiply-Accumulate (MAC) Processing Element
+├── skew_buffer.sv       # Fully registered diagonal input skew buffer (delay i + 1)
+├── systolic_array.sv    # N x N PE mesh using N+1 wire-grid interconnect
+├── systolic_top.sv      # Top-level integration, param guards, zero-gating, drain mux
+├── sample_DPI_test.c    # Portable C golden reference model (MatrixMul via DPI-C)
+├── tb_systolic_top.sv   # Self-checking closed-loop SystemVerilog testbench
+└── run.do               # Optional QuestaSim compile & run script (create locally)
 ```
 
 ---
 
-## ⚙️ Architecture & Interface
+## 7. Parameters & Top-Level Ports
 
-### Top-Level Parameters (`systolic_top`)
+### Design Parameters (`systolic_top`)
+
+| Parameter | Default | Constraint | Description |
+|---|---|---|---|
+| `N` | `4` | `N >= 2` | Matrix dimension (`N × N` grid of PEs; `$clog2(1) = 0` makes `N = 1` illegal) |
+| `DATA_W` | `8` | `>= 2` | Signed input operand bit width (INT8 by default) |
+| `ACC_W` | `32` | `>= 2*DATA_W + $clog2(N)` | Signed accumulator & output bit width (INT32 by default) |
+
+### Testbench-Only Parameters (`tb_systolic_top`)
+
 | Parameter | Default | Description |
-| :--- | :---: | :--- |
-| `N` | `4` | Matrix dimension (`N × N` systolic array; can be set to `8`) |
-| `DATA_W` | `8` | Input element bit-width (signed `INT8`) |
-| `ACC_W` | `32` | Accumulator/output element bit-width (signed `INT32`) |
+|---|---|---|
+| `NUM_RAND_TESTS` | `500` | Number of weighted constrained-random matrices executed per run |
+| `VERBOSE` | `1'b0` | Set `-GVERBOSE=1` to print full 2D matrices on passing runs too (failures print automatically) |
 
-### Top-Level Ports
-| Signal | Direction | Width | Description |
-| :--- | :---: | :---: | :--- |
-| `clk` | Input | 1 | System clock (100 MHz in testbench) |
-| `rst_n` | Input | 1 | Active-low synchronous/asynchronous reset |
-| `start` | Input | 1 | 1-cycle pulse to initiate matrix computation |
-| `out_ready` | Input | 1 | Downstream ready signal (supports drain backpressure) |
-| `a_in [N]` | Input | `N × DATA_W` | Column-wise streaming input for Matrix A |
-| `b_in [N]` | Input | `N × DATA_W` | Row-wise streaming input for Matrix B |
-| `in_ready` | Output | 1 | High when ready to accept input columns/rows |
-| `valid_out` | Output | 1 | High when a computed output row is valid on `c_row_out` |
-| `busy` | Output | 1 | High during active compute/drain operations |
-| `done` | Output | 1 | 1-cycle pulse asserted after all `N` rows are drained |
-| `c_row_out [N]` | Output | `N × ACC_W` | Output matrix row streamed out during drain |
+### Top-Level Ports (`systolic_top`)
 
----
-
-## 🔄 Verification Flow & DPI-C Integration
-
-Rather than computing golden expected results in SystemVerilog, the testbench delegates all reference math to C through **DPI-C**:
-
-1. **Testbench Stimulus (`tb_systolic_top.sv`):** Generates signed `INT8` input matrices `A` and `B` and converts them to 2-state `int` arrays (`a_dpi`, `b_dpi`) for clean C compatibility.
-2. **DPI-C Call:** Invokes `MatrixMul(a_dpi, b_dpi, c_dpi, N)` imported via `import "DPI-C"`.
-3. **C Golden Model (`sample_DPI_test.c`):** Receives contiguous row-major pointers (`const int *A`, `const int *B`, `int *C`) and computes $C = A \times B$ for any dimension `mat_size`.
-4. **DUT Execution:** Drives column `k` of `A` and row `k` of `B` into `systolic_top` for `N` cycles, appends deliberate garbage inputs afterward to verify zero-gating, and captures `N` rows from `c_row_out` with optional random `out_ready` backpressure.
-5. **Scoreboard Check:** Compares the hardware output matrix (`act_c`) element-by-element against the C-generated golden matrix (`exp_c`), checks the `done` pulse, and prints formatted 2D matrices on pass.
-
-### Included Directed & Random Tests
-| Test | Description | Backpressure |
-| :--- | :--- | :---: |
-| **Test 1** | Identity Matrix ($A \times I = A$) | Disabled |
-| **Test 2** | Signed Random `INT8` Matrix | Enabled (random `out_ready` stalls) |
-| **Test 3** | Back-to-Back Extreme `INT8` Corner Cases (`-128` and `+127`, no reset between runs) | Disabled |
-
-### DPI-C Interface Signature
-
-**SystemVerilog (`tb_systolic_top.sv`):**
-```systemverilog
-import "DPI-C" function void MatrixMul(
-    input  int A [N][N],
-    input  int B [N][N],
-    output int C [N][N],
-    input  int mat_size
-);
-```
-
-**C (`sample_DPI_test.c`):**
-```c
-#include "svdpi.h"
-
-DPI_DLLESPEC void MatrixMul(
-    const int *A,
-    const int *B,
-    int *C,
-    int mat_size
-) {
-    for (int r = 0; r < mat_size; r++) {
-        for (int col = 0; col < mat_size; col++) {
-            int sum = 0;
-            for (int k = 0; k < mat_size; k++) {
-                sum += A[r * mat_size + k] * B[k * mat_size + col];
-            }
-            C[r * mat_size + col] = sum;
-        }
-    }
-}
-```
+| Port | Direction | Width / Type | Description |
+|---|---|---|---|
+| `clk` | Input | `logic` | System clock (`100 MHz` / `10 ns` period in testbench) |
+| `rst_n` | Input | `logic` | Active-low asynchronous reset |
+| `start` | Input | `logic` | Starts a new matrix multiplication when sampled high in `IDLE` |
+| `out_ready` | Input | `logic` | Downstream ready signal; `0` stalls the drain row counter |
+| `a_in` | Input | `logic signed [DATA_W-1:0] [N]` | Column `k` of Matrix A (active during the `N`-cycle `in_ready` window) |
+| `b_in` | Input | `logic signed [DATA_W-1:0] [N]` | Row `k` of Matrix B (active during the `N`-cycle `in_ready` window) |
+| `in_ready` | Output | `logic` | High for the first `N` cycles of `COMPUTE`, marking the valid input window |
+| `valid_out` | Output | `logic` | High during `DRAIN` indicating `c_row_out` holds a valid output row |
+| `busy` | Output | `logic` | High in `CLEAR`, `COMPUTE`, `DRAIN`, and `DONE` |
+| `done` | Output | `logic` | Single-cycle pulse after the last row drains before returning to `IDLE` |
+| `c_row_out` | Output | `logic signed [ACC_W-1:0] [N]` | Output row `drain_row_idx` of Matrix C |
 
 ---
 
-## 🚀 How to Build & Run (QuestaSim)
+## 8. Module-by-Module Breakdown
 
-Run the following commands in the **QuestaSim Transcript** from the project directory (`A:/quest_work/Systolic_Array`):
+* **`controller_fsm.sv`** — Coordinates all phases across `IDLE → CLEAR → COMPUTE → DRAIN → DONE`. Uses a 3-bit state enum, maintains `cycle_cnt` (`0..3N-2`) and `row_cnt` (`0..N-1`), asserts `clear_acc` strictly as a Moore output during `CLEAR`, keeps `pe_en = 0` outside `COMPUTE`, pauses `row_cnt` whenever `out_ready == 0`, and checks `N >= 2` at Time 0.
+* **`skew_buffer.sv`** — Instantiated twice in `systolic_top` (`u_skew_a` and `u_skew_b`). Every lane `i` implements an `i + 1`-stage shift register (`shift_reg [i+1]`) with separate `if (!rst_n)` and `else if (clear)` reset branches, avoiding combinational bypass paths and mixed async/sync reset lint patterns.
+* **`pe.sv`** — Computes `product = a_in * b_in` (`logic signed [2*DATA_W-1:0]`), forwards `a_in → a_out` and `b_in → b_out` when `en` is high, and accumulates `c_out <= c_out + ACC_W'(product)`.
+* **`systolic_array.sv`** — Connects `N × N` instances of `pe` using `N+1`-sized wire meshes (`a_wire [N][N+1]` and `b_wire [N+1][N]`), eliminating messy boundary `if/else` generate logic.
+* **`systolic_top.sv`** — Enforces Time-0 parameter checks (`N >= 2`, `ACC_W >= 2*DATA_W + $clog2(N)`), gates `a_in`/`b_in` with `in_ready`, connects the FSM, both skew buffers, and the array, and drives `c_row_out` via a combinational row mux.
+* **`sample_DPI_test.c`** — Implements `MatrixMul(const int *A, const int *B, int *C, int N)` in plain C, accumulating each dot product into a local `sum`. Wrapped in `#ifdef __cplusplus extern "C"` and decorated with `DPI_DLLESPEC` for clean cross-tool linkage.
+* **`tb_systolic_top.sv`** — Drives stimulus, calls `MatrixMul` via DPI-C to obtain `exp_c`, drains DUT outputs into `act_c`, verifies handshakes and reset recovery, and reports failures with full 2D matrix dumps.
+
+---
+
+## 9. How Verification Works (SV + DPI-C Golden Model)
+
+DPI-C (Direct Programming Interface for C) lets SystemVerilog call standard C functions directly during simulation—no intermediate files or sockets needed.
+
+```text
++-----------------------------------+        A[N][N], B[N][N], N        +------------------------+
+|        tb_systolic_top.sv         | --------------------------------> |   sample_DPI_test.c    |
+|  1. Generate A and B matrices     |                                   |                        |
+|  2. Drive A, B into DUT           | <-------------------------------- |   MatrixMul(A, B, C, N)|
+|  3. Drain act_c from systolic_top |           exp_c (C[N][N])         |   (Golden C Reference) |
+|  4. Compare act_c vs. exp_c       |                                   +------------------------+
++-----------------------------------+
+```
+
+* **Zero duplicate math in SV:** `tb_systolic_top.sv` copies 4-state `logic signed [DATA_W-1:0]` arrays into 2-state `int` arrays, calls `MatrixMul(a_dpi, b_dpi, c_dpi, N)`, and compares every DUT output against `exp_c`.
+* **Why `import "DPI-C"` only (no `export`):** Here, SystemVerilog acts as the testbench master controlling clocks, resets, and stimulus, calling C purely for reference math. `export "DPI-C"` (where C drives SV tasks) is unnecessary for this architecture.
+* **Width note for experiments:** `sample_DPI_test.c` uses a 32-bit signed `int` accumulator, which matches `ACC_W = 32` for `DATA_W = 8`. If you experiment with `DATA_W = 16` and `N >= 4`, widen `sum` in C to `int64_t` (with a matching SV type) to avoid C overflow.
+
+---
+
+## 10. What Tests Are Included (and Why)
+
+| Category | Test Case | What Bug It Targets |
+|---|---|---|
+| **Reset** | Power-on, mid-compute, and mid-drain reset checks | Verifies `rst_n` released on `negedge clk` clears `busy`, `done`, `in_ready`, and `valid_out` before release, and wipes partial sums/skew regs/counters |
+| **Directed 1** | Identity matrix (`A × I = A`) | Basic sanity check (alone, identity hides swaps and transposes because `A×I = I×A = A×Iᵀ`) |
+| **Directed 2** | Asymmetric signed matrix | Catches operand swaps (`A×B` vs `B×A`), transposes, and sign bugs |
+| **Directed 3** | Extreme signed corner (alternating `-128` / `127`) | Non-constant rows/cols hitting `65,536` and `-65,024`—stresses sign-extension past 16-bit and 17-bit signed limits |
+| **Directed 4** | Sparse matrix (mostly `0`s with `-128` / `127`) | Ensures sparse non-zero terms land in exact output positions without ghost leakage |
+| **Directed 5** | Permutation / one-hot row shift | Exposes row/column misrouting and skew-lane indexing errors |
+| **Protocol 1** | Medium stall (`5` cycles with `out_ready = 0` on row 0) | Checks that `row_cnt` freezes and data remains steady under backpressure |
+| **Protocol 2** | Long stall (`12` cycles on row 0 + `8` cycles on last row) | Verifies no premature `done` pulse or row drop on the final boundary |
+| **Protocol 3** | Multi-cycle `start` held (`4` cycles) | Ensures held `start` does not double-trigger `CLEAR` or restart the array |
+| **Protocol 4** | Hostile `start` while `busy` (in `COMPUTE` and `DRAIN`) | Confirms mid-transaction `start` pulses are ignored safely |
+| **Protocol 5** | `start` asserted on the `DONE` cycle | Verifies clean return to `IDLE` after `done` without glitching |
+| **Post-Window** | Extreme garbage (`MAX_VAL` / `MIN_VAL`) driven after `N` cycles | Executed on every matrix test to prove `in_ready` zero-gating blocks stray inputs |
+| **Random** | `500` weighted constrained-random matrices + `0–5` cycle idle gaps | Uses `rand_weighted_val()` (50% from `{MIN_VAL, -1, 0, 1, MAX_VAL}`, 50% full range) with random `out_ready` stalls |
+
+### Why Reset Is Released on `negedge clk`
+
+Every flip-flop in `controller_fsm`, `pe`, and `skew_buffer` triggers on `posedge clk` or `negedge rst_n`. Releasing `rst_n = 1'b1;` right after `@(posedge clk)` creates a simulation race at the same timestamp (some simulators release reset one cycle earlier than others). Releasing `rst_n` inside `apply_reset()` on `@(negedge clk)` provides a full half clock cycle (`5 ns` at `100 MHz`) of clean recovery margin before the next rising clock edge.
+
+### Why `rand_weighted_val()` Matters
+
+With plain uniform random INT8 values (`256` possibilities from `-128` to `+127`), hitting `-128` or `+127` happens only ~`0.8%` of the time per cell—so most `4 × 4` matrices contain no extremes at all. `rand_weighted_val()` flips a coin for each entry: half the time it picks from `{-128, -1, 0, 1, 127}`, and half the time it picks uniformly across the full signed range.
+
+---
+
+## 11. Build & Run It Yourself (Step-by-Step)
+
+### Prerequisites
+
+* **Siemens QuestaSim** (tested on `Questa Sim-64 vsim 10.7c Simulator 2018.08`, Windows 64-bit) with built-in DPI-C compilation support.
+* Any plain text editor or HDL IDE to inspect or tweak parameters.
+
+### Step 1: Prepare Your Working Folder
+
+Create a folder named `Systolic_Array` and place all 7 source files inside it:
+`controller_fsm.sv`, `pe.sv`, `skew_buffer.sv`, `systolic_array.sv`, `systolic_top.sv`, `sample_DPI_test.c`, and `tb_systolic_top.sv`.
+
+Open QuestaSim and point its working directory to that folder (**File → Change Directory...** or `cd` in the Transcript window).
+
+### Step 2: Compile and Simulate (Manual Commands in Transcript)
+
+Run these commands one by one in the **Transcript** window:
 
 ```tcl
-# 1. Close any active simulation
+# 1. Stop any running simulation and ensure the work library exists
 quit -sim
+if {![file exists work]} { vlib work }
 
-# 2. Compile all SystemVerilog files and the C golden model together
-vlog -sv controller_fsm.sv pe.sv skew_buffer.sv systolic_array.sv systolic_top.sv tb_systolic_top.sv sample_DPI_test.c
+# 2. Compile RTL, testbench, and C DPI-C model together
+vlog -sv -suppress 13314 controller_fsm.sv pe.sv skew_buffer.sv systolic_array.sv systolic_top.sv tb_systolic_top.sv sample_DPI_test.c
 
-# 3. Launch simulation
-vsim -gui -voptargs="+acc" work.tb_systolic_top
+# 3. Launch simulation (N=4, seeded random run)
+vsim -gui -voptargs="+acc" -GN=4 -sv_seed 12345 work.tb_systolic_top
 
-# 4. Run all tests
+# 4. Run until $finish / $fatal
 run -all
 ```
 
-### Troubleshooting `vsim-3770` (DPI Function Not Found)
-- Ensure all DPI-C functions in C are declared with **`DPI_DLLESPEC`** on Windows and are **not** marked `static`.
-- Compile the `.c` file directly with **`vlog`** alongside the `.sv` files rather than through the GUI Project pane.
-- If QuestaSim loads a stale optimized snapshot (`vsim-8009`), unload the simulation (`quit -sim`), recompile both `.sv` and `.c` files, or run `vsim` with `-novopt`.
-- If `vdel -lib work -all` fails with `Error 31` (file lock), close QuestaSim completely, delete the `work` folder in File Explorer, reopen QuestaSim, and recreate `vlib work`.
+### Step 3: Optional One-Command Script (`run.do`)
 
----
+Save this as `run.do` in the same folder, then simply run `do run.do` in the Transcript:
 
-## ✅ Expected Output
+```tcl
+if {![file exists work]} {
+    vlib work
+}
 
-When all tests pass, the Transcript prints the formatted input matrices (`A`, `B`), actual DUT output (`act_c`), expected C golden output (`exp_c`), and final summary:
-
-```text
--------------------------------------------------
-TEST: Test 1: Identity Matrix (Matrix Size = 4x4)
-...
-[PASS] Test 1: Identity Matrix | All 4x4 outputs matched Golden Model!
--------------------------------------------------
-...
-=================================================
-ALL 4x4 SYSTOLIC ARRAY TESTS PASSED! (0 errors)
-=================================================
+quit -sim
+vlog -sv -suppress 13314 controller_fsm.sv pe.sv skew_buffer.sv systolic_array.sv systolic_top.sv tb_systolic_top.sv sample_DPI_test.c
+vsim -gui -voptargs="+acc" -GN=4 -sv_seed 12345 work.tb_systolic_top
+run -all
 ```
 
+### Step 4: Useful Run Overrides (No Code Edits Required)
+
+```tcl
+# Print full 2D matrices on PASS (use a small NUM_RAND_TESTS to keep the log readable)
+vsim -gui -voptargs="+acc" -GN=4 -GVERBOSE=1 -GNUM_RAND_TESTS=5 -sv_seed 12345 work.tb_systolic_top
+run -all
+
+# Sweep multiple matrix sizes in batch mode (even and odd N)
+foreach n {2 3 4 8} {
+    vsim -c -GN=$n -sv_seed 12345 work.tb_systolic_top -do "run -all; quit -f"
+}
+```
+
+### Step 5: What to Inspect in the Waveform (Optional Learning Tip)
+
+Add `dut/clk`, `dut/rst_n`, `dut/start`, `dut/in_ready`, `dut/out_ready`, `dut/valid_out`, `dut/done`, `dut/u_ctrl/state`, `dut/u_ctrl/cycle_cnt`, `dut/a_skewed`, `dut/b_skewed`, and `dut/c_row_out` to the Wave window. Watch how `start` steps the FSM `IDLE → CLEAR → COMPUTE`, how `in_ready` opens for exactly `N` cycles, how lanes `0..N-1` leave the skew buffers staggered by one cycle each, and how `row_cnt` holds still whenever `out_ready` drops during `DRAIN`.
+
 ---
 
-## 🔮 Future Enhancements
+## 12. Verified Simulation Results
 
-- **Scalability Regression:** Change `localparam int N = 8;` in `tb_systolic_top.sv` and re-run to verify `8 × 8` operation.
-- **SystemVerilog Assertions (SVA):** Verify `c_row_out` stability during `valid_out && !out_ready`, single-cycle `done` pulse behavior, and clean reset recovery.
-- **Functional Coverage:** Add `covergroup` metrics for `INT8` corner values (`-128`, `0`, `+127`), drain backpressure stalls, and back-to-back transactions.
-- **External Test Vectors:** Use C file I/O (`fopen`/`fscanf`) to load quantized `INT8` matrices generated from Python/NumPy.
-- **UVM Testbench:** Migrate the stimulus, driver, monitor, and DPI-C scoreboard into a full UVM verification environment.
+Tested with **QuestaSim-64 10.7c** at `N = 4`, `DATA_W = 8`, `ACC_W = 32`, `sv_seed = 12345`:
+
+| Run Configuration | Matrix Transactions | Reset Checks | Errors | Finish Time |
+|---|---:|---:|---:|---:|
+| Full Regression (`NUM_RAND_TESTS = 500`, `VERBOSE = 0`) | 512 | 3 | **0** | `115,110 ns` |
+| Verbose Sample Run (`NUM_RAND_TESTS = 5`, `VERBOSE = 1`) | 17 | 3 | **0** | `3,870 ns` |
+
+### Summary Log Excerpt (500-Matrix Regression)
+
+```text
+# [RST_PASS] Reset | rst_n released after 3 cycles
+# [PASS] Directed 1: Identity Matrix
+# [PASS] Directed 2: Asymmetric Signed Matrix
+# [PASS] Directed 3: Extreme Signed Corner
+# [PASS] Directed 4: Sparse Matrix
+# [PASS] Directed 5: Permutation / One-Hot Shift
+# [PASS] Protocol: Medium Stall (5 cycles on row 0)
+# [PASS] Protocol: Long Stall (12 cycles) + Last-Row Stall (8 cycles)
+# [PASS] Protocol: Multi-Cycle Start Held (4 cycles)
+# [PASS] Protocol: Hostile Start While Busy
+# [PASS] Protocol: Start Asserted on DONE Cycle
+# [RST_PASS] Reset | rst_n released after 3 cycles
+# [PASS] Protocol: Mid-Compute Reset Recovery
+# [RST_PASS] Reset | rst_n released after 3 cycles
+# [PASS] Protocol: Mid-Drain Reset Recovery
+# [RAND SUMMARY] 500 randomized matrices finished (0 error(s))
+# =================================================
+# ALL 4x4 SYSTOLIC ARRAY TESTS PASSED! (0 errors)
+# =================================================
+# ** Note: $finish    : tb_systolic_top.sv(512)
+#    Time: 115110 ns  Iteration: 1  Instance: /tb_systolic_top
+```
+
+### Sample Matrix Dump (`VERBOSE = 1`, Directed 3)
+
+```text
+# TEST: Directed 3: Extreme Signed Corner (Matrix Size = 4x4)
+#
+# Matrix A (4x4):
+#   [  -128  -128  -128  -128 ]
+#   [   127   127   127   127 ]
+#   [  -128  -128  -128  -128 ]
+#   [   127   127   127   127 ]
+#
+# Matrix B (4x4):
+#   [  -128   127  -128   127 ]
+#   [  -128   127  -128   127 ]
+#   [  -128   127  -128   127 ]
+#   [  -128   127  -128   127 ]
+#
+# Matrix C (Actual DUT) (4x4):
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+#
+# Matrix C (Expected)   (4x4):
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+#   [     65536    -65024     65536    -65024 ]
+#   [    -65024     64516    -65024     64516 ]
+#
+# [PASS] Directed 3: Extreme Signed Corner | All 4x4 outputs matched Golden Model!
+```
+
+*Note: Reaching `65536` and `-65024` confirms proper signed extension beyond both 16-bit (`32,767`) and 17-bit (`65,535`) signed limits.*
+
+---
+
+## 13. Common Errors & Troubleshooting
+
+| Symptom / Error | Cause | Fix |
+|---|---|---|
+| `vlog-7: Failed to open "sample_DPI_test.sv"` | Passed `.sv` instead of `.c` for the C DPI-C file | Change the filename in `vlog` to `sample_DPI_test.c` |
+| `vlog-13314: Defaulting port '...' kind to 'var'` | QuestaSim warning on unpacked array `input logic` ports under `-svinputport=relaxed` | Harmless for simulation; pass `-suppress 13314` to `vlog` for a clean log without modifying RTL |
+| `vsim-3770` or locked DLL on recompile | Old simulation is still holding the compiled DPI-C library open | Always run `quit -sim` before re-running `vlog` |
+| C++ linker errors under Verilator | Missing `extern "C"` name-mangling guard | Already handled in `sample_DPI_test.c` via `#ifdef __cplusplus extern "C"` |
+| Passing matrices or `Random_0..499` lines don't print | Default `VERBOSE = 1'b0` and `quiet_pass = 1'b1` keep regression logs compact | Override `-GVERBOSE=1` for full matrix dumps (failures always print automatically) |
+
+---
+
+## 14. Known v1 Limitations
+
+Documented honestly as current v1 design boundaries:
+
+* **Square matrices only (`K = N`):** Does not yet support rectangular/tiled GEMM (`M × K` multiplied by `K × N`).
+* **Fixed `N`-cycle input window:** `in_ready` indicates the active accept window without an accompanying `in_valid` upstream stall handshake.
+* **Non-overlapped compute and drain:** Accumulators double as the output buffer, so peak MAC utilization approaches ~`25%` (`N / (4N + 2)`: ~`22.2%` at `N = 4`, ~`23.5%` at `N = 8` without stalls).
+* **Combinational drain mux:** `c_row_out` is muxed directly from `c_matrix` without an output skid buffer/register stage.
+* **No synthesis/STA numbers yet:** Verified in behavioral RTL simulation; FPGA/ASIC area and Fmax benchmarks are planned later.
+* **No SVA, functional coverage, or UVM yet:** Current results reflect self-checking directed, protocol, and weighted-random regression tests only (`N = 4` logged so far).
+
+---
+
+## 15. Phase 2 Roadmap (Next Steps)
+
+1. **Multi-`N`, Multi-Seed Regression Sweep:** Run and archive pass logs for `N = 2, 3, 4, 8` across multiple `-sv_seed` values (and widen C accumulation to `int64_t` if sweeping `DATA_W = 16`).
+2. **SystemVerilog Assertions (SVA):** Add black-box top-level interface assertions (`valid_out`/`c_row_out` stall stability, single-cycle `done`, X/Z checks) plus white-box `bind` assertions on `controller_fsm` and `pe`.
+3. **Functional Coverage:** Track operand corners (`MIN_VAL`, `-1`, `0`, `1`, `MAX_VAL`), cross coverage, FSM transitions, stall lengths, and `start`-while-`busy`.
+4. **UVM Verification Environment:** Migrate stimulus, checking, and coverage into a layered UVM environment while reusing `MatrixMul` directly inside the UVM scoreboard.
+5. **Optional v2 Hardware Upgrades:** Output shadow-register bank (to overlap drain and compute), `in_valid` / AXI-Stream wrapper, configurable `K`, post-MAC quantization + ReLU, and synthesis/timing comparisons.
+
+---
+
+## 16. Author
+
+**Lijin Wilson** — M.Tech in VLSI Design  
+GitHub: [@LijinWilson](https://github.com/LijinWilson)
